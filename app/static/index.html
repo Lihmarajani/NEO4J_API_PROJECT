@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Neo4j Network Dashboard</title>
+
+<script src="https://unpkg.com/vis-network@9.1.2/dist/vis-network.min.js"></script>
+<link href="https://unpkg.com/vis-network@9.1.2/styles/vis-network.min.css" rel="stylesheet"/>
+
+<style>
+
+body{
+    font-family:Segoe UI;
+    margin:0;
+    background:linear-gradient(135deg,#0f2027,#203a43,#2c5364);
+    color:white;
+}
+
+h1{
+    text-align:center;
+    color:#ffd700;
+    margin-top:15px;
+}
+
+.controls{
+    width:95%;
+    margin:auto;
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+    justify-content:center;
+    padding:10px;
+}
+
+input,select{
+    padding:6px;
+    border-radius:6px;
+    border:none;
+}
+
+button{
+    padding:6px 10px;
+    border-radius:6px;
+    border:none;
+    cursor:pointer;
+    background:linear-gradient(45deg,#ff7e5f,#feb47b);
+    color:white;
+    font-weight:bold;
+}
+
+button:hover{
+    opacity:.85;
+}
+
+#friendContainer{
+    max-height:100px;
+    overflow:auto;
+    display:flex;
+    flex-wrap:wrap;
+    gap:5px;
+    padding:4px;
+    border:1px solid #444;
+    border-radius:5px;
+    background:#1c1c1c;
+}
+
+#network{
+    width:95%;
+    height:550px;
+    margin:15px auto;
+    border-radius:15px;
+    border:2px solid gold;
+    background:#121212;
+}
+
+.message{
+    text-align:center;
+    font-size:14px;
+    margin-top:5px;
+}
+
+</style>
+</head>
+
+<body>
+
+<h1>Neo4j Network Dashboard</h1>
+
+<div class="controls">
+
+<button onclick="loadData()">Load Network</button>
+
+<input id="newName" placeholder="Person name">
+
+<div id="friendContainer"></div>
+
+<button onclick="addPerson()">Add</button>
+
+<select id="updateSelect"></select>
+<input id="newUpdateName" placeholder="New name">
+<button onclick="updatePerson()">Update</button>
+
+<select id="deleteSelect"></select>
+<button onclick="deletePerson()">Delete</button>
+
+</div>
+
+<div id="network"></div>
+
+<div class="message" id="message"></div>
+
+<script>
+
+let network
+let nodes = new vis.DataSet([])
+let edges = new vis.DataSet([])
+
+function showMessage(text){
+document.getElementById("message").innerText = text
+}
+
+async function loadData(){
+
+const res = await fetch("/persons")
+const data = await res.json()
+
+nodes.clear()
+edges.clear()
+
+let nodeSet = new Set()
+
+data.forEach(item=>{
+
+const fontStyle = {color:"white",size:16}
+
+if(!nodeSet.has(item.person)){
+nodes.add({
+id:item.person,
+label:item.person,
+color:{background:"#e74c3c"},
+font:fontStyle
+})
+nodeSet.add(item.person)
+}
+
+if(item.friend){
+
+if(!nodeSet.has(item.friend)){
+nodes.add({
+id:item.friend,
+label:item.friend,
+color:{background:"#3498db"},
+font:fontStyle
+})
+nodeSet.add(item.friend)
+}
+
+edges.add({
+from:item.person,
+to:item.friend,
+arrows:"to",
+label:"friend",
+font:{color:"#aaaaaa"}
+})
+
+}
+
+})
+
+populateControls(nodeSet)
+
+if(!network){
+
+network = new vis.Network(
+document.getElementById("network"),
+{nodes:nodes,edges:edges},
+{
+nodes:{shape:"dot",size:25},
+edges:{arrows:{to:true},color:{color:"#888"},smooth:{type:"continuous"}},
+physics:{enabled:true}
+}
+)
+
+}
+
+showMessage("Network loaded")
+
+}
+
+function populateControls(nodeSet){
+
+const friendContainer = document.getElementById("friendContainer")
+friendContainer.innerHTML=""
+
+const deleteSelect = document.getElementById("deleteSelect")
+deleteSelect.innerHTML=""
+
+const updateSelect = document.getElementById("updateSelect")
+updateSelect.innerHTML=""
+
+nodeSet.forEach(n=>{
+
+let label = document.createElement("label")
+
+let cb = document.createElement("input")
+cb.type="checkbox"
+cb.value=n
+
+label.appendChild(cb)
+label.appendChild(document.createTextNode(n))
+
+friendContainer.appendChild(label)
+
+let d = document.createElement("option")
+d.value=n
+d.textContent=n
+deleteSelect.appendChild(d)
+
+let u = document.createElement("option")
+u.value=n
+u.textContent=n
+updateSelect.appendChild(u)
+
+})
+
+}
+
+async function addPerson(){
+
+const name = document.getElementById("newName").value.trim()
+
+if(!name){
+showMessage("Enter name")
+return
+}
+
+const friends = Array.from(
+document.querySelectorAll("#friendContainer input:checked")
+).map(c=>c.value)
+
+const res = await fetch("/add_person",{
+method:"POST",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({
+name:name,
+friends_with:friends
+})
+})
+
+const data = await res.json()
+
+showMessage(data.message)
+
+document.getElementById("newName").value=""
+document.querySelectorAll("#friendContainer input").forEach(c=>c.checked=false)
+
+loadData()
+
+}
+
+async function updatePerson(){
+
+const oldName = document.getElementById("updateSelect").value
+const newName = document.getElementById("newUpdateName").value.trim()
+
+if(!newName){
+showMessage("Enter new name")
+return
+}
+
+const res = await fetch("/update_person",{
+method:"PUT",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({
+old_name:oldName,
+new_name:newName
+})
+})
+
+const data = await res.json()
+
+showMessage(data.message)
+
+document.getElementById("newUpdateName").value=""
+
+loadData()
+
+}
+
+async function deletePerson(){
+
+const name = document.getElementById("deleteSelect").value
+
+if(!confirm("Delete "+name+" ?")) return
+
+const res = await fetch("/delete_person",{
+method:"DELETE",
+headers:{"Content-Type":"application/json"},
+body:JSON.stringify({name:name})
+})
+
+const data = await res.json()
+
+showMessage(data.message)
+
+loadData()
+
+}
+
+loadData()
+
+</script>
+
+</body>
+</html>
