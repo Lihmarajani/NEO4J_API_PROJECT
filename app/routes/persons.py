@@ -1,12 +1,13 @@
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, HTTPException
 from app.database import driver  
-from typing import List, Optional
+from typing import List
+from app.models.schemas import PersonCreate, PersonUpdate, PersonDelete, PersonOut
 
 router = APIRouter()
 
 
 # ---------------- READ NODES ----------------
-@router.get("/persons")
+@router.get("/persons", response_model=List[PersonOut])
 def get_persons():
     """Return all persons and their friends"""
     try:
@@ -26,22 +27,19 @@ def get_persons():
 
 # ---------------- ADD NODE ----------------
 @router.post("/add_person")
-def add_person(
-    name: str = Body(..., embed=True),
-    friends_with: Optional[List[str]] = Body(None, embed=True)
-):
+def add_person(person: PersonCreate):
     """Add a new person and optionally connect to multiple friends"""
     try:
         with driver.session() as session:
-            session.run("MERGE (p:Person {name: $name})", name=name)
-            if friends_with:
-                for friend in friends_with:
+            session.run("MERGE (p:Person {name: $name})", name=person.name)
+            if person.friends_with:
+                for friend in person.friends_with:
                     session.run("""
                     MATCH (p:Person {name: $name})
                     MATCH (f:Person {name: $friend})
                     MERGE (p)-[:FRIEND]->(f)
-                    """, name=name, friend=friend)
-        return {"message": f"Person '{name}' added successfully!"}
+                    """, name=person.name, friend=friend)
+        return {"message": f"Person '{person.name}' added successfully!"}
     except HTTPException as he:
         raise he
     except Exception as e:
@@ -50,37 +48,33 @@ def add_person(
 
 # ---------------- UPDATE NODE ----------------
 @router.put("/update_person")
-def update_person(
-    old_name: str = Body(..., embed=True),
-    new_name: str = Body(..., embed=True),
-    friends_with: Optional[List[str]] = Body(None, embed=True)
-):
+def update_person(person: PersonUpdate):
     """Update a person's name and optionally update friends"""
     try:
         with driver.session() as session:
             # Rename node and verify existence
             rec = session.run(
                 "MATCH (p:Person {name: $old}) SET p.name = $new RETURN COUNT(p) AS updated",
-                old=old_name,
-                new=new_name
+                old=person.old_name,
+                new=person.new_name
             ).single()
             if not rec or rec["updated"] == 0:
                 raise HTTPException(status_code=404, detail="Person not found")
 
-            if friends_with is not None:
+            if person.friends_with is not None:
                 # Remove existing FRIEND relationships from this person
                 session.run(
                     "MATCH (p:Person {name: $name})-[r:FRIEND]->() DELETE r",
-                    name=new_name
+                    name=person.new_name
                 )
                 # Recreate based on provided list (empty list => none)
-                for friend in friends_with:
+                for friend in person.friends_with:
                     session.run("""
                     MATCH (p:Person {name: $name})
                     MATCH (f:Person {name: $friend})
                     MERGE (p)-[:FRIEND]->(f)
-                    """, name=new_name, friend=friend)
-        message = f"Person '{old_name}' updated to '{new_name}' successfully!"
+                    """, name=person.new_name, friend=friend)
+        message = f"Person '{person.old_name}' updated to '{person.new_name}' successfully!"
         return {"message": message}
     except HTTPException as he:
         raise he
@@ -90,25 +84,22 @@ def update_person(
 
 # ---------------- DELETE NODE ----------------
 @router.delete("/delete_person")
-def delete_person(name: str = Body(..., embed=True)):
+def delete_person(person: PersonDelete):
     try:
         with driver.session() as session:
             result = session.run("""
             MATCH (p:Person {name: $name})
-            WITH p, COUNT(p) AS c
             DETACH DELETE p
-            RETURN c AS deleted
-            """, name=name)
-
-            record = result.single()
-
-            if record["deleted"] == 0:
+            """, name=person.name)
+            
+            summary = result.consume()
+            
+            if summary.counters.nodes_deleted == 0:
                 raise HTTPException(status_code=404, detail="Person not found")
 
-        return {"message": f"Person '{name}' deleted successfully!"}
+        return {"message": f"Person '{person.name}' deleted successfully!"}
 
     except HTTPException as he:
-       
         raise he
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
